@@ -118,8 +118,25 @@
   </section>
 
   <section class="card">
-    <h2>東北東京間連系線の混雑（市場分断から推定）</h2>
-    <p class="sub">スポット市場で東京のエリアプライスが東北より高くなった30分コマを、東北→東京向き（順方向）で連系線が混雑して市場が分断したコマとみなしています。実際の潮流や運用容量そのものではありません。</p>
+    <h2>東北東京間連系線（相馬双葉幹線）の混雑度</h2>
+    <p class="sub">東北→東京向き（順方向）の実際の潮流と運用容量です。使用率＝潮流実績÷運用容量。出典はOCCTO系統情報サービスの連系線潮流実績（5分値、前日分まで）です。</p>
+    <div class="tiles" id="flow-tiles"></div>
+    <div class="grid2">
+      <div>
+        <div class="sub" style="margin:0 0 4px" id="flow-day-title">運用容量と潮流実績（MW、30分平均）</div>
+        <div class="chart-box"><canvas id="flow-day" aria-label="運用容量と潮流実績の折れ線グラフ"></canvas></div>
+      </div>
+      <div>
+        <div class="sub" style="margin:0 0 4px">日別：使用率95%以上だった時間の割合（直近90日）</div>
+        <div class="chart-box"><canvas id="flow-daily" aria-label="日別の高使用率時間割合の棒グラフ"></canvas></div>
+      </div>
+    </div>
+    <details>
+      <summary>表で見る（月別の使用率）</summary>
+      <div class="table-wrap"><table id="flow-table"></table></div>
+    </details>
+    <h2 style="margin-top:20px">市場分断から見た混雑</h2>
+    <p class="sub">スポット市場で東京のエリアプライスが東北より高くなった30分コマを、東北→東京向きで連系線の空きが足りず市場が分断したコマとみなしています。前日市場の約定時点の混雑を表します。</p>
     <div class="grid2">
       <div>
         <div class="sub" style="margin:0 0 4px">月別の分断率（全コマのうち東北→東京向きに分断した割合、直近36か月）</div>
@@ -140,7 +157,7 @@
   </section>
 
   <footer>
-    データ出典：<a href="https://www.jepx.jp/" rel="noopener">一般社団法人日本卸電力取引所（JEPX）</a>のスポット市場取引結果。
+    データ出典：<a href="https://www.jepx.jp/" rel="noopener">一般社団法人日本卸電力取引所（JEPX）</a>のスポット市場取引結果、<a href="https://www.occto.or.jp/" rel="noopener">電力広域的運営推進機関（OCCTO）</a>系統情報サービスの連系線潮流実績。
     出所を明示して個人の分析目的で利用しています。値の正確さはJEPXサイトの公表値でご確認ください。<br>
     毎日11時ごろ（日本時間）に自動更新します。<span id="updated"></span>
   </footer>
@@ -152,7 +169,7 @@
   const AREA_KEYS = ["hokkaido","tohoku","tokyo","chubu","hokuriku","kansai","chugoku","shikoku","kyushu"];
   const MAX_AREAS = 4;
   const state = { selected: ["東京", "関西"], day: null, a: "東京", b: "関西", days: 90 };
-  let areas = [], daily = [], recentByDate = new Map(), meta = {}, tie = null;
+  let areas = [], daily = [], recentByDate = new Map(), meta = {}, tie = null, flow = null;
   const charts = {};
 
   const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -334,7 +351,61 @@
     table.append(tb);
   }
 
-  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); renderTie(); }
+  function renderFlow() {
+    const tiles = document.getElementById("flow-tiles");
+    tiles.replaceChildren();
+    if (!flow) { tiles.append(el("div", "OCCTOのデータはまだありません。", "sub")); return; }
+    const fd = flow.daily;
+    const day = fd.find(d => d.date === state.day) ? state.day : flow.meta.latest_date;
+    const d = fd.find(x => x.date === day);
+    const pct = v => v == null ? "—" : fmt(v * 100, 1);
+    for (const [label, value, unit, note] of [
+      ["使用率 日平均", pct(d.util_avg), "%", day],
+      ["使用率 最大", pct(d.util_max), "%", "5分値"],
+      ["使用率95%以上の時間", pct(d.high_share), "%", "1日のうちの割合"],
+      ["空容量ゼロの時間", pct(d.no_room_share), "%", "計画上の空きがない割合"],
+      ["平均潮流（順方向）", d.flow_avg.toLocaleString(), "MW", "平均運用容量 " + d.cap_avg.toLocaleString() + " MW"],
+    ]) {
+      const t = el("div", null, "tile");
+      t.append(el("div", label, "label"));
+      const v = el("div", value, "value"); v.append(el("span", unit, "unit"));
+      t.append(v, el("div", note, "note"));
+      tiles.append(t);
+    }
+
+    const rows = flow.slots.filter(r => r[0] === day);
+    const bySlot = new Map(rows.map(r => [r[1], r]));
+    document.getElementById("flow-day-title").textContent = `${day} の運用容量と潮流実績（MW、30分平均）` + (day !== state.day ? "　※選んだ受渡日のデータはまだありません" : "");
+    const o1 = baseOptions("MW");
+    o1.plugins.legend = { display: true, position: "top", align: "start", labels: { color: css("--ink-2"), boxWidth: 14, boxHeight: 2, font: { size: 12 } } };
+    o1.plugins.tooltip.callbacks = { label: c => ` ${c.parsed.y == null ? "—" : c.parsed.y.toLocaleString()} MW  ${c.dataset.label}`,
+      afterBody: items => { const r = bySlot.get(items[0].dataIndex + 1); return r && r[4] != null ? [` 使用率 ${fmt(r[4] * 100, 1)}%`] : []; } };
+    if (charts.fd) charts.fd.destroy();
+    charts.fd = new Chart(document.getElementById("flow-day"), { type: "line",
+      data: { labels: SLOT_LABELS, datasets: [
+        { label: "潮流実績", data: SLOT_LABELS.map((_, i) => bySlot.get(i + 1)?.[3] ?? null), borderColor: css("--a-tokyo"), backgroundColor: css("--a-tokyo"), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
+        { label: "運用容量", data: SLOT_LABELS.map((_, i) => bySlot.get(i + 1)?.[2] ?? null), borderColor: css("--ink-2"), backgroundColor: css("--ink-2"), borderWidth: 1.5, borderDash: [7, 4], pointRadius: 0, pointHoverRadius: 3, stepped: true },
+      ] }, options: o1 });
+
+    const last = fd.slice(-90);
+    const o2 = baseOptions("%");
+    o2.scales.y.max = 100; o2.scales.y.beginAtZero = true; o2.scales.x.ticks.maxTicksLimit = 6;
+    o2.plugins.tooltip.callbacks = { label: c => { const x = last[c.dataIndex]; return [` ${pct(x.high_share)}%  使用率95%以上`, ` 日平均 ${pct(x.util_avg)}%　最大 ${pct(x.util_max)}%`]; } };
+    if (charts.fdl) charts.fdl.destroy();
+    charts.fdl = new Chart(document.getElementById("flow-daily"), { type: "bar",
+      data: { labels: last.map(x => x.date), datasets: [{ label: "使用率95%以上の時間の割合", data: last.map(x => x.high_share == null ? null : +(x.high_share * 100).toFixed(1)), backgroundColor: css("--a-tokyo"), borderRadius: 2, categoryPercentage: 0.9, barPercentage: 1 }] },
+      options: o2 });
+
+    const table = document.getElementById("flow-table");
+    table.replaceChildren();
+    const head = el("tr"); ["月", "使用率 平均", "使用率 最大", "95%以上の時間", "空容量ゼロの時間", "平均潮流（MW）", "平均運用容量（MW）"].forEach(h => head.append(el("th", h)));
+    const thead = el("thead"); thead.append(head); table.append(thead);
+    const tb = el("tbody");
+    flow.monthly.slice().reverse().forEach(m => { const tr = el("tr"); [m.month, pct(m.util_avg) + "%", pct(m.util_max) + "%", pct(m.high_share) + "%", pct(m.no_room_share) + "%", m.flow_avg.toLocaleString(), m.cap_avg.toLocaleString()].forEach(x => tr.append(el("td", x))); tb.append(tr); });
+    table.append(tb);
+  }
+
+  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); renderFlow(); renderTie(); }
 
   function setupControls() {
     const dayInput = document.getElementById("day");
@@ -362,9 +433,10 @@
   }
 
   Promise.all([fetch("data/daily.json").then(r => r.json()), fetch("data/recent.json").then(r => r.json()),
-               fetch("data/tohoku_tokyo.json").then(r => r.ok ? r.json() : null).catch(() => null)])
-    .then(([d, r, t]) => {
-      tie = t;
+               fetch("data/tohoku_tokyo.json").then(r => r.ok ? r.json() : null).catch(() => null),
+               fetch("data/tie_flow.json").then(r => r.ok ? r.json() : null).catch(() => null)])
+    .then(([d, r, t, f]) => {
+      tie = t; flow = f;
       meta = d.meta; areas = meta.areas; daily = d.daily;
       for (const row of r.rows) { if (!recentByDate.has(row[0])) recentByDate.set(row[0], []); recentByDate.get(row[0]).push(row); }
       state.day = meta.latest_date;

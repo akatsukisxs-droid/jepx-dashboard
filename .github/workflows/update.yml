@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: data-update
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -16,8 +20,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: JEPXからスポット市場データを取得
         run: python scripts/fetch_jepx.py
+      - name: OCCTOから東北-東京間連系線の潮流実績を取得
+        # OCCTO側の画面変更などで失敗しても、JEPXの更新は止めない
+        continue-on-error: true
+        run: |
+          npm ci --no-audit --no-fund
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" node scripts/fetch_occto_flow.js
+      - name: 連系線の混雑度データを作成
+        run: python scripts/build_occto.py
       - name: 変更があればコミット
         run: |
           git config user.name "github-actions[bot]"
@@ -26,6 +41,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "変更なし"
           else
-            git commit -m "JEPXデータ更新 $(TZ=Asia/Tokyo date +%Y-%m-%d)"
+            git commit -m "データ更新 $(TZ=Asia/Tokyo date +%Y-%m-%d)"
             git push
           fi
