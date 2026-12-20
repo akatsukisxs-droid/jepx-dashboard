@@ -117,6 +117,28 @@
     </details>
   </section>
 
+  <section class="card">
+    <h2>東北東京間連系線の混雑（市場分断から推定）</h2>
+    <p class="sub">スポット市場で東京のエリアプライスが東北より高くなった30分コマを、東北→東京向き（順方向）で連系線が混雑して市場が分断したコマとみなしています。実際の潮流や運用容量そのものではありません。</p>
+    <div class="grid2">
+      <div>
+        <div class="sub" style="margin:0 0 4px">月別の分断率（全コマのうち東北→東京向きに分断した割合、直近36か月）</div>
+        <div class="chart-box"><canvas id="tie-monthly" aria-label="月別の分断率の棒グラフ"></canvas></div>
+      </div>
+      <div>
+        <div class="sub" style="margin:0 0 4px">日別の分断コマ数（48コマ中、直近90日）</div>
+        <div class="chart-box"><canvas id="tie-daily" aria-label="日別の分断コマ数の棒グラフ"></canvas></div>
+      </div>
+    </div>
+    <div class="controls" style="margin-top:12px">
+      <button class="chip" id="tie-to-spread" type="button">選んだ受渡日の30分ごとの東京−東北の値差を見る</button>
+    </div>
+    <details>
+      <summary>表で見る（月別）</summary>
+      <div class="table-wrap"><table id="tie-table"></table></div>
+    </details>
+  </section>
+
   <footer>
     データ出典：<a href="https://www.jepx.jp/" rel="noopener">一般社団法人日本卸電力取引所（JEPX）</a>のスポット市場取引結果。
     出所を明示して個人の分析目的で利用しています。値の正確さはJEPXサイトの公表値でご確認ください。<br>
@@ -130,7 +152,7 @@
   const AREA_KEYS = ["hokkaido","tohoku","tokyo","chubu","hokuriku","kansai","chugoku","shikoku","kyushu"];
   const MAX_AREAS = 4;
   const state = { selected: ["東京", "関西"], day: null, a: "東京", b: "関西", days: 90 };
-  let areas = [], daily = [], recentByDate = new Map(), meta = {};
+  let areas = [], daily = [], recentByDate = new Map(), meta = {}, tie = null;
   const charts = {};
 
   const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -284,7 +306,35 @@
     table.append(tb);
   }
 
-  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); }
+  function renderTie() {
+    if (!tie) return;
+    const months = tie.monthly.slice(-36);
+    const o1 = baseOptions("%");
+    o1.plugins.tooltip.callbacks = { label: c => { const m = months[c.dataIndex]; return [` ${fmt(m.fwd_rate * 100, 1)}%  東北→東京向きに分断`, ` 分断時の平均値差 ${fmt(m.fwd_avg_spread)} 円/kWh`, ` 逆向き ${fmt(m.rev_rate * 100, 1)}%`]; } };
+    o1.scales.y.max = 100; o1.scales.y.beginAtZero = true;
+    o1.scales.x.ticks.maxTicksLimit = 9;
+    if (charts.tm) charts.tm.destroy();
+    charts.tm = new Chart(document.getElementById("tie-monthly"), { type: "bar",
+      data: { labels: months.map(m => m.month), datasets: [{ label: "分断率", data: months.map(m => +(m.fwd_rate * 100).toFixed(1)), backgroundColor: css("--a-tokyo"), borderRadius: 2, categoryPercentage: 0.85, barPercentage: 1 }] },
+      options: o1 });
+    const days = tie.daily.slice(-90);
+    const o2 = baseOptions("コマ");
+    o2.plugins.tooltip.callbacks = { label: c => { const d = days[c.dataIndex]; return [` ${d.fwd_slots} / ${d.slots} コマ  東北→東京向きに分断`, ` 逆向き ${d.rev_slots} コマ`]; } };
+    o2.scales.y.max = 48; o2.scales.y.ticks.stepSize = 12; o2.scales.x.ticks.maxTicksLimit = 6;
+    if (charts.td) charts.td.destroy();
+    charts.td = new Chart(document.getElementById("tie-daily"), { type: "bar",
+      data: { labels: days.map(d => d.date), datasets: [{ label: "分断コマ数", data: days.map(d => d.fwd_slots), backgroundColor: css("--a-tokyo"), borderRadius: 2, categoryPercentage: 0.9, barPercentage: 1 }] },
+      options: o2 });
+    const table = document.getElementById("tie-table");
+    table.replaceChildren();
+    const head = el("tr"); ["月", "東北→東京 分断率", "分断時の平均値差（円/kWh）", "逆向き 分断率"].forEach(h => head.append(el("th", h)));
+    const thead = el("thead"); thead.append(head); table.append(thead);
+    const tb = el("tbody");
+    tie.monthly.slice().reverse().forEach(m => { const tr = el("tr"); [m.month, fmt(m.fwd_rate * 100, 1) + "%", fmt(m.fwd_avg_spread), fmt(m.rev_rate * 100, 1) + "%"].forEach(x => tr.append(el("td", x))); tb.append(tr); });
+    table.append(tb);
+  }
+
+  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); renderTie(); }
 
   function setupControls() {
     const dayInput = document.getElementById("day");
@@ -302,11 +352,19 @@
       document.querySelectorAll("#range button").forEach(x => x.setAttribute("aria-pressed", x === b));
       renderSpread();
     }));
+    document.getElementById("tie-to-spread").addEventListener("click", () => {
+      state.a = "東京"; state.b = "東北";
+      document.getElementById("area-a").value = "東京"; document.getElementById("area-b").value = "東北";
+      renderTiles(); renderSpread();
+      document.getElementById("spread-daily").closest("section").scrollIntoView({ behavior: "smooth" });
+    });
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderAll);
   }
 
-  Promise.all([fetch("data/daily.json").then(r => r.json()), fetch("data/recent.json").then(r => r.json())])
-    .then(([d, r]) => {
+  Promise.all([fetch("data/daily.json").then(r => r.json()), fetch("data/recent.json").then(r => r.json()),
+               fetch("data/tohoku_tokyo.json").then(r => r.ok ? r.json() : null).catch(() => null)])
+    .then(([d, r, t]) => {
+      tie = t;
       meta = d.meta; areas = meta.areas; daily = d.daily;
       for (const row of r.rows) { if (!recentByDate.has(row[0])) recentByDate.set(row[0], []); recentByDate.get(row[0]).push(row); }
       state.day = meta.latest_date;

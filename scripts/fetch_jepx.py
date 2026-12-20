@@ -113,6 +113,45 @@ def build_json(rows: list[dict]) -> None:
     (OUT_DIR / "recent.json").write_text(json.dumps({"meta": meta, "columns": ["date", "slot", "system", *AREAS], "rows": recent}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
+def build_tie_json(rows: list[dict]) -> None:
+    """東北東京間連系線の混雑を、東北と東京のエリアプライスの分断から推定する。
+
+    東京 > 東北 のコマは東北→東京向き（順方向）で連系線の空容量が足りず市場が分断したとみなす。
+    """
+    it, ik = AREAS.index("東北"), AREAS.index("東京")
+    monthly: dict[str, dict] = {}
+    daily: dict[str, list[int]] = {}
+    for r in rows:
+        a, b = r["areas"][it], r["areas"][ik]
+        if a is None or b is None:
+            continue
+        m = monthly.setdefault(r["date"][:7], {"slots": 0, "fwd": 0, "rev": 0, "fwd_spread": 0.0})
+        d = daily.setdefault(r["date"], [0, 0, 0])
+        m["slots"] += 1
+        d[0] += 1
+        if b - a > 0.005:
+            m["fwd"] += 1
+            m["fwd_spread"] += b - a
+            d[1] += 1
+        elif a - b > 0.005:
+            m["rev"] += 1
+            d[2] += 1
+    months = [
+        {
+            "month": k,
+            "fwd_rate": round(v["fwd"] / v["slots"], 4),
+            "rev_rate": round(v["rev"] / v["slots"], 4),
+            "fwd_avg_spread": round(v["fwd_spread"] / v["fwd"], 2) if v["fwd"] else None,
+        }
+        for k, v in sorted(monthly.items())
+    ]
+    days = [{"date": k, "fwd_slots": v[1], "rev_slots": v[2], "slots": v[0]} for k, v in sorted(daily.items())[-400:]]
+    out = {"meta": {"source": "一般社団法人日本卸電力取引所（JEPX）スポット市場のエリアプライスから推定",
+                    "updated_at": dt.datetime.now(JST).isoformat(timespec="minutes")},
+           "monthly": months, "daily": days}
+    (OUT_DIR / "tohoku_tokyo.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--all", action="store_true", help="全年度を取得する（初回のみ）")
@@ -133,7 +172,9 @@ def main() -> None:
         if i:
             time.sleep(3)
         print("download", download_year(y).name)
-    build_json(load_rows())
+    rows = load_rows()
+    build_json(rows)
+    build_tie_json(rows)
     print("built json")
 
 
