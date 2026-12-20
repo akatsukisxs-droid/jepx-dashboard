@@ -113,6 +113,57 @@ def build_json(rows: list[dict]) -> None:
     (OUT_DIR / "recent.json").write_text(json.dumps({"meta": meta, "columns": ["date", "slot", "system", *AREAS], "rows": recent}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
+def build_monthly_json(rows: list[dict], profile_months: int = 36) -> None:
+    """月別平均と、月ごとの時間帯別（30分コマ）平均価格を作る。"""
+    n = len(AREAS)
+    acc: dict[str, dict] = {}
+    prof: dict[str, dict[int, list]] = {}
+    for r in rows:
+        m = r["date"][:7]
+        a = acc.setdefault(m, {"n": 0, "sys": 0.0, "max": None, "min": None, "area": [0.0] * n, "an": [0] * n, "vol": 0.0, "days": set()})
+        a["n"] += 1
+        a["sys"] += r["system"]
+        a["max"] = r["system"] if a["max"] is None else max(a["max"], r["system"])
+        a["min"] = r["system"] if a["min"] is None else min(a["min"], r["system"])
+        a["vol"] += r["volume"]
+        a["days"].add(r["date"])
+        for i, v in enumerate(r["areas"]):
+            if v is not None:
+                a["area"][i] += v
+                a["an"][i] += 1
+        p = prof.setdefault(m, {}).setdefault(r["slot"], [0, 0.0] + [0.0] * n + [0] * n)
+        p[0] += 1
+        p[1] += r["system"]
+        for i, v in enumerate(r["areas"]):
+            if v is not None:
+                p[2 + i] += v
+                p[2 + n + i] += 1
+    months = sorted(acc)
+    monthly = [{
+        "month": m,
+        "system": round(acc[m]["sys"] / acc[m]["n"], 2),
+        "system_max": acc[m]["max"],
+        "system_min": acc[m]["min"],
+        "areas": [round(acc[m]["area"][i] / acc[m]["an"][i], 2) if acc[m]["an"][i] else None for i in range(n)],
+        "volume_gwh": round(acc[m]["vol"] / 1e6, 1),
+        "days": len(acc[m]["days"]),
+    } for m in months]
+    profile = {}
+    for m in months[-profile_months:]:
+        rows_m = []
+        for slot in range(1, 49):
+            p = prof[m].get(slot)
+            if not p:
+                rows_m.append(None)
+                continue
+            rows_m.append([round(p[1] / p[0], 2)] + [round(p[2 + i] / p[2 + n + i], 2) if p[2 + n + i] else None for i in range(n)])
+        profile[m] = rows_m
+    out = {"meta": {"areas": AREAS, "updated_at": dt.datetime.now(JST).isoformat(timespec="minutes"),
+                    "note": "volume_gwhは約定総量（GWh）。最新月は途中までの値。"},
+           "monthly": monthly, "profile": profile}
+    (OUT_DIR / "monthly.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
 def build_tie_json(rows: list[dict]) -> None:
     """東北東京間連系線の混雑を、東北と東京のエリアプライスの分断から推定する。
 
@@ -175,6 +226,7 @@ def main() -> None:
     rows = load_rows()
     build_json(rows)
     build_tie_json(rows)
+    build_monthly_json(rows)
     print("built json")
 
 

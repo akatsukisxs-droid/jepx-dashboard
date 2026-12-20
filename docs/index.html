@@ -118,6 +118,28 @@
   </section>
 
   <section class="card">
+    <h2>月別の動向</h2>
+    <p class="sub">エリアは上の「30分ごとのエリアプライス」で選んだものを表示します。最新月は途中までの平均です。</p>
+    <div class="grid2">
+      <div>
+        <div class="sub" style="margin:0 0 4px">月平均価格（円/kWh、直近36か月）</div>
+        <div class="chart-box"><canvas id="m-avg" aria-label="月平均価格の折れ線グラフ"></canvas></div>
+      </div>
+      <div>
+        <div class="controls" style="margin:0 0 4px">
+          <label for="m-month">時間帯別の平均価格（円/kWh）</label>
+          <select id="m-month"></select>
+        </div>
+        <div class="chart-box"><canvas id="m-profile" aria-label="時間帯別平均価格の折れ線グラフ"></canvas></div>
+      </div>
+    </div>
+    <details>
+      <summary>表で見る（月別）</summary>
+      <div class="table-wrap"><table id="m-table"></table></div>
+    </details>
+  </section>
+
+  <section class="card">
     <h2>東北東京間連系線（相馬双葉幹線）の混雑度</h2>
     <p class="sub">東北→東京向き（順方向）の実際の潮流と運用容量です。使用率＝潮流実績÷運用容量。出典はOCCTO系統情報サービスの連系線潮流実績（5分値、前日分まで）です。</p>
     <div class="tiles" id="flow-tiles"></div>
@@ -169,7 +191,7 @@
   const AREA_KEYS = ["hokkaido","tohoku","tokyo","chubu","hokuriku","kansai","chugoku","shikoku","kyushu"];
   const MAX_AREAS = 4;
   const state = { selected: ["東京", "関西"], day: null, a: "東京", b: "関西", days: 90 };
-  let areas = [], daily = [], recentByDate = new Map(), meta = {}, tie = null, flow = null;
+  let areas = [], daily = [], recentByDate = new Map(), meta = {}, tie = null, flow = null, monthly = null;
   const charts = {};
 
   const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -238,7 +260,7 @@
         if (on) state.selected = state.selected.filter(x => x !== n);
         else if (state.selected.length < MAX_AREAS) state.selected = [...state.selected, n];
         else state.selected = [...state.selected.slice(1), n];
-        renderChips(); renderPrice();
+        renderChips(); renderPrice(); renderMonthly();
       });
       box.append(b);
     }
@@ -405,7 +427,45 @@
     table.append(tb);
   }
 
-  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); renderFlow(); renderTie(); }
+  function lineSet(label, data, color, dashed) {
+    return { label, data, borderColor: color, backgroundColor: color, borderWidth: dashed ? 1.5 : 2,
+      borderDash: dashed ? [7, 4] : (label === "北陸" ? [2, 3] : []), pointRadius: 0, pointHoverRadius: 4 };
+  }
+  function legendOpts() { return { display: true, position: "top", align: "start", labels: { color: css("--ink-2"), boxWidth: 14, boxHeight: 2, font: { size: 12 } } }; }
+
+  function renderMonthly() {
+    if (!monthly) return;
+    const ms = monthly.monthly.slice(-36);
+    const ds = state.selected.map(n => lineSet(n, ms.map(m => m.areas[areas.indexOf(n)]), areaColor(n)));
+    ds.push(lineSet("システムプライス", ms.map(m => m.system), css("--ink-2"), true));
+    const o = baseOptions("円/kWh");
+    o.plugins.legend = legendOpts();
+    o.plugins.tooltip.callbacks = { label: c => ` ${fmt(c.parsed.y)}  ${c.dataset.label}` };
+    o.scales.x.ticks.maxTicksLimit = 9;
+    if (charts.ma) charts.ma.destroy();
+    charts.ma = new Chart(document.getElementById("m-avg"), { type: "line", data: { labels: ms.map(m => m.month), datasets: ds }, options: o });
+
+    const sel = document.getElementById("m-month");
+    const pm = sel.value || Object.keys(monthly.profile).slice(-1)[0];
+    const prof = monthly.profile[pm] || [];
+    const ds2 = state.selected.map(n => lineSet(n, prof.map(r => r ? r[1 + areas.indexOf(n)] : null), areaColor(n)));
+    ds2.push(lineSet("システムプライス", prof.map(r => r ? r[0] : null), css("--ink-2"), true));
+    const o2 = baseOptions("");
+    o2.plugins.legend = legendOpts();
+    o2.plugins.tooltip.callbacks = { label: c => ` ${fmt(c.parsed.y)}  ${c.dataset.label}` };
+    if (charts.mp) charts.mp.destroy();
+    charts.mp = new Chart(document.getElementById("m-profile"), { type: "line", data: { labels: SLOT_LABELS, datasets: ds2 }, options: o2 });
+
+    const table = document.getElementById("m-table");
+    table.replaceChildren();
+    const head = el("tr"); ["月", "システム平均", "最高", "最安", "約定量（GWh）", ...areas].forEach(h => head.append(el("th", h)));
+    const thead = el("thead"); thead.append(head); table.append(thead);
+    const tb = el("tbody");
+    monthly.monthly.slice().reverse().forEach(m => { const tr = el("tr"); [m.month, fmt(m.system), fmt(m.system_max), fmt(m.system_min), m.volume_gwh.toLocaleString(), ...m.areas.map(v => fmt(v))].forEach(x => tr.append(el("td", x))); tb.append(tr); });
+    table.append(tb);
+  }
+
+  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); renderMonthly(); renderFlow(); renderTie(); }
 
   function setupControls() {
     const dayInput = document.getElementById("day");
@@ -434,9 +494,17 @@
 
   Promise.all([fetch("data/daily.json").then(r => r.json()), fetch("data/recent.json").then(r => r.json()),
                fetch("data/tohoku_tokyo.json").then(r => r.ok ? r.json() : null).catch(() => null),
-               fetch("data/tie_flow.json").then(r => r.ok ? r.json() : null).catch(() => null)])
-    .then(([d, r, t, f]) => {
-      tie = t; flow = f;
+               fetch("data/tie_flow.json").then(r => r.ok ? r.json() : null).catch(() => null),
+               fetch("data/monthly.json").then(r => r.ok ? r.json() : null).catch(() => null)])
+    .then(([d, r, t, f, m]) => {
+      tie = t; flow = f; monthly = m;
+      if (monthly) {
+        const sel = document.getElementById("m-month");
+        const keys = Object.keys(monthly.profile).reverse();
+        keys.forEach(k => { const o = el("option", k); o.value = k; sel.append(o); });
+        sel.value = keys.length > 1 ? keys[1] : keys[0];  // 既定は直近の確定月
+        sel.addEventListener("change", renderMonthly);
+      }
       meta = d.meta; areas = meta.areas; daily = d.daily;
       for (const row of r.rows) { if (!recentByDate.has(row[0])) recentByDate.set(row[0], []); recentByDate.get(row[0]).push(row); }
       state.day = meta.latest_date;
