@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JEPX スポット市場ダッシュボード</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff;
+    --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --pos: #257de0; --neg: #ec4647;
+    /* 既定の8色を固定順で割り当て、9つ目の北陸は濃いグレーの点線で区別する */
+    --a-tokyo: #257de0; --a-kansai: #f47230; --a-chubu: #00b894; --a-kyushu: #f2a600;
+    --a-tohoku: #ee7fac; --a-hokkaido: #008a17; --a-chugoku: #6a4ce2; --a-shikoku: #ec4647;
+    --a-hokuriku: #4d4d4d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919;
+      --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --pos: #338ced; --neg: #eb6263;
+      --a-tokyo: #338ced; --a-kansai: #e76624; --a-chubu: #00a888; --a-kyushu: #d28e05;
+      --a-tohoku: #e24d8b; --a-hokkaido: #0aac23; --a-chugoku: #9887ef; --a-shikoku: #eb6263;
+      --a-hokuriku: #b5b5b5;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  .sub { color: var(--ink-2); font-size: 13px; margin: 0 0 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+  .tile .label { color: var(--ink-2); font-size: 12px; }
+  .tile .value { font-size: 26px; font-weight: 600; margin-top: 4px; }
+  .tile .unit { font-size: 13px; color: var(--ink-2); font-weight: 400; margin-left: 2px; }
+  .tile .note { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 8px 0 12px; font-size: 13px; }
+  .controls label { color: var(--ink-2); }
+  select, input[type=date] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 4px 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font: inherit; font-size: 13px; color: var(--ink); background: transparent; border: 1px solid var(--axis); border-radius: 999px; padding: 3px 10px 3px 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .chip[aria-pressed="true"] { border-color: var(--ink); font-weight: 600; }
+  .chip .key { width: 14px; height: 2px; border-radius: 1px; background: currentColor; opacity: .25; }
+  .chip[aria-pressed="true"] .key { opacity: 1; }
+  .chart-box { position: relative; height: 320px; }
+  .seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 6px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 13px; color: var(--ink); background: transparent; border: 0; padding: 4px 10px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--grid); font-weight: 600; }
+  details { margin-top: 12px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--ink-2); }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  th, td { padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  .table-wrap { overflow-x: auto; max-height: 420px; }
+  footer { color: var(--ink-2); font-size: 12px; margin-top: 24px; line-height: 1.6; }
+  footer a { color: inherit; }
+  .grid2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  @media (min-width: 900px) { .grid2 { grid-template-columns: 3fr 2fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>JEPX スポット市場ダッシュボード</h1>
+  <p class="sub" id="status">データを読み込んでいます…</p>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section class="card">
+    <h2>30分ごとのエリアプライス</h2>
+    <p class="sub">受渡日を選び、比べたいエリアを最大4つまで選べます。長い破線はシステムプライスです。</p>
+    <div class="controls">
+      <label for="day">受渡日</label>
+      <input type="date" id="day">
+    </div>
+    <div class="chips" id="area-chips" role="group" aria-label="表示するエリア"></div>
+    <div class="chart-box" style="margin-top:12px"><canvas id="price-chart" aria-label="30分ごとのエリアプライスの折れ線グラフ"></canvas></div>
+    <details>
+      <summary>表で見る（選んだ受渡日の全エリア）</summary>
+      <div class="table-wrap"><table id="price-table"></table></div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>エリア間の値差</h2>
+    <p class="sub" id="spread-sub"></p>
+    <div class="controls">
+      <label for="area-a">エリアA</label><select id="area-a"></select>
+      <span>−</span>
+      <label for="area-b">エリアB</label><select id="area-b"></select>
+      <div class="seg" id="range" role="group" aria-label="期間">
+        <button data-days="90" aria-pressed="true">90日</button>
+        <button data-days="365" aria-pressed="false">1年</button>
+        <button data-days="1095" aria-pressed="false">3年</button>
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <div class="sub" style="margin:0 0 4px">日平均の値差（円/kWh）</div>
+        <div class="chart-box"><canvas id="spread-daily" aria-label="日平均の値差の棒グラフ"></canvas></div>
+      </div>
+      <div>
+        <div class="sub" style="margin:0 0 4px" id="spread-day-title">30分ごとの値差（円/kWh）</div>
+        <div class="chart-box"><canvas id="spread-slot" aria-label="30分ごとの値差の棒グラフ"></canvas></div>
+      </div>
+    </div>
+    <details>
+      <summary>表で見る（期間内の日平均値差）</summary>
+      <div class="table-wrap"><table id="spread-table"></table></div>
+    </details>
+  </section>
+
+  <footer>
+    データ出典：<a href="https://www.jepx.jp/" rel="noopener">一般社団法人日本卸電力取引所（JEPX）</a>のスポット市場取引結果。
+    出所を明示して個人の分析目的で利用しています。値の正確さはJEPXサイトの公表値でご確認ください。<br>
+    毎日11時ごろ（日本時間）に自動更新します。<span id="updated"></span>
+  </footer>
+</main>
+
+<script src="vendor/chart.umd.js"></script>
+<script>
+(() => {
+  const AREA_KEYS = ["hokkaido","tohoku","tokyo","chubu","hokuriku","kansai","chugoku","shikoku","kyushu"];
+  const MAX_AREAS = 4;
+  const state = { selected: ["東京", "関西"], day: null, a: "東京", b: "関西", days: 90 };
+  let areas = [], daily = [], recentByDate = new Map(), meta = {};
+  const charts = {};
+
+  const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const areaColor = name => css("--a-" + AREA_KEYS[areas.indexOf(name)]);
+  const fmt = (v, d = 2) => v == null || Number.isNaN(v) ? "—" : v.toFixed(d);
+  const slotLabel = s => { const m = (s - 1) * 30; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+  const SLOT_LABELS = Array.from({ length: 48 }, (_, i) => slotLabel(i + 1));
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+
+  function baseOptions(yTitle) {
+    const ink2 = css("--ink-2"), grid = css("--grid"), axis = css("--axis");
+    return {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { backgroundColor: css("--surface"), titleColor: css("--ink"), bodyColor: css("--ink"),
+          borderColor: axis, borderWidth: 1, padding: 10, boxWidth: 14, boxHeight: 2, usePointStyle: false },
+      },
+      scales: {
+        x: { grid: { display: false }, border: { color: axis }, ticks: { color: ink2, maxRotation: 0, autoSkipPadding: 12 } },
+        y: { grid: { color: grid }, border: { display: false }, ticks: { color: ink2 }, title: { display: !!yTitle, text: yTitle, color: ink2 } },
+      },
+    };
+  }
+
+  function renderTiles() {
+    const box = document.getElementById("tiles");
+    box.replaceChildren();
+    const rows = recentByDate.get(state.day) || [];
+    const d = daily.find(x => x.date === state.day);
+    if (!d) return;
+    const areaAvg = areas.map((n, i) => [n, d.areas[i]]).filter(x => x[1] != null);
+    const hi = areaAvg.reduce((m, x) => x[1] > m[1] ? x : m);
+    const lo = areaAvg.reduce((m, x) => x[1] < m[1] ? x : m);
+    let peak = null;
+    rows.forEach(r => { if (!peak || r[2] > peak[2]) peak = r; });
+    const ia = areas.indexOf(state.a), ib = areas.indexOf(state.b);
+    const sp = d.areas[ia] != null && d.areas[ib] != null ? d.areas[ia] - d.areas[ib] : null;
+    const tiles = [
+      ["システムプライス 日平均", fmt(d.system), "円/kWh", state.day],
+      ["最も高いエリア（日平均）", fmt(hi[1]), "円/kWh", hi[0]],
+      ["最も安いエリア（日平均）", fmt(lo[1]), "円/kWh", lo[0]],
+      [`値差 ${state.a}−${state.b}（日平均）`, (sp != null && sp > 0 ? "+" : "") + fmt(sp), "円/kWh", "正なら" + state.a + "が高い"],
+      ["システムプライス 最高値", peak ? fmt(peak[2]) : "—", "円/kWh", peak ? slotLabel(peak[1]) + "〜" : ""],
+    ];
+    for (const [label, value, unit, note] of tiles) {
+      const t = el("div", null, "tile");
+      t.append(el("div", label, "label"));
+      const v = el("div", value, "value"); v.append(el("span", unit, "unit"));
+      t.append(v, el("div", note, "note"));
+      box.append(t);
+    }
+  }
+
+  function renderChips() {
+    const box = document.getElementById("area-chips");
+    box.replaceChildren();
+    for (const n of areas) {
+      const b = el("button", null, "chip");
+      const on = state.selected.includes(n);
+      b.setAttribute("aria-pressed", on);
+      const key = el("span", null, "key"); key.style.color = areaColor(n);
+      b.append(key, document.createTextNode(n));
+      b.addEventListener("click", () => {
+        if (on) state.selected = state.selected.filter(x => x !== n);
+        else if (state.selected.length < MAX_AREAS) state.selected = [...state.selected, n];
+        else state.selected = [...state.selected.slice(1), n];
+        renderChips(); renderPrice();
+      });
+      box.append(b);
+    }
+  }
+
+  function renderPrice() {
+    const rows = recentByDate.get(state.day) || [];
+    const bySlot = new Map(rows.map(r => [r[1], r]));
+    const series = (fn) => SLOT_LABELS.map((_, i) => { const r = bySlot.get(i + 1); return r ? fn(r) : null; });
+    const datasets = state.selected.map(n => {
+      const i = areas.indexOf(n);
+      return { label: n, data: series(r => r[3 + i]), borderColor: areaColor(n), backgroundColor: areaColor(n),
+        borderWidth: 2, borderDash: n === "北陸" ? [2, 3] : [], pointRadius: 0, pointHoverRadius: 4, tension: 0 };
+    });
+    datasets.push({ label: "システムプライス", data: series(r => r[2]), borderColor: css("--ink-2"), backgroundColor: css("--ink-2"),
+      borderWidth: 1.5, borderDash: [7, 4], pointRadius: 0, pointHoverRadius: 3 });
+    const opts = baseOptions("円/kWh");
+    opts.plugins.tooltip.callbacks = { label: c => ` ${fmt(c.parsed.y)}  ${c.dataset.label}` };
+    opts.plugins.legend = { display: true, position: "top", align: "start",
+      labels: { color: css("--ink-2"), boxWidth: 14, boxHeight: 2, font: { size: 12 } } };
+    if (charts.price) charts.price.destroy();
+    charts.price = new Chart(document.getElementById("price-chart"), { type: "line", data: { labels: SLOT_LABELS, datasets }, options: opts });
+
+    const table = document.getElementById("price-table");
+    table.replaceChildren();
+    const head = el("tr"); ["時刻", "システム", ...areas].forEach(h => head.append(el("th", h)));
+    const thead = el("thead"); thead.append(head); table.append(thead);
+    const tb = el("tbody");
+    rows.forEach(r => { const tr = el("tr"); tr.append(el("td", slotLabel(r[1]))); r.slice(2).forEach(v => tr.append(el("td", fmt(v)))); tb.append(tr); });
+    table.append(tb);
+  }
+
+  function signColors(vals) {
+    const pos = css("--pos"), neg = css("--neg");
+    return vals.map(v => v == null ? "transparent" : v >= 0 ? pos : neg);
+  }
+
+  function renderSpread() {
+    const ia = areas.indexOf(state.a), ib = areas.indexOf(state.b);
+    document.getElementById("spread-sub").textContent =
+      `${state.a}のエリアプライスから${state.b}を引いた値です。青は${state.a}が高く、赤は${state.b}が高いことを示します。`;
+    const lastIdx = daily.findIndex(x => x.date === state.day);
+    const end = lastIdx >= 0 ? lastIdx + 1 : daily.length;
+    const span = daily.slice(Math.max(0, end - state.days), end);
+    const vals = span.map(d => d.areas[ia] != null && d.areas[ib] != null ? +(d.areas[ia] - d.areas[ib]).toFixed(2) : null);
+    const opts = baseOptions("円/kWh");
+    opts.plugins.tooltip.callbacks = { label: c => ` ${c.parsed.y > 0 ? "+" : ""}${fmt(c.parsed.y)}  ${state.a}−${state.b}` };
+    opts.scales.x.ticks.maxTicksLimit = 8;
+    opts.scales.y.grid.color = ctx => ctx.tick.value === 0 ? css("--axis") : css("--grid");
+    if (charts.sd) charts.sd.destroy();
+    charts.sd = new Chart(document.getElementById("spread-daily"), {
+      type: "bar",
+      data: { labels: span.map(d => d.date), datasets: [{ label: "日平均値差", data: vals, backgroundColor: signColors(vals),
+        borderRadius: state.days > 120 ? 0 : 2, barPercentage: 1, categoryPercentage: state.days > 120 ? 1 : 0.85 }] },
+      options: opts,
+    });
+
+    const rows = recentByDate.get(state.day) || [];
+    const sv = SLOT_LABELS.map((_, i) => { const r = rows.find(x => x[1] === i + 1); return r && r[3 + ia] != null && r[3 + ib] != null ? +(r[3 + ia] - r[3 + ib]).toFixed(2) : null; });
+    document.getElementById("spread-day-title").textContent = `${state.day} の30分ごとの値差（円/kWh）`;
+    const o2 = baseOptions("");
+    o2.plugins.tooltip.callbacks = opts.plugins.tooltip.callbacks;
+    o2.scales.y.grid.color = opts.scales.y.grid.color;
+    if (charts.ss) charts.ss.destroy();
+    charts.ss = new Chart(document.getElementById("spread-slot"), {
+      type: "bar",
+      data: { labels: SLOT_LABELS, datasets: [{ label: "値差", data: sv, backgroundColor: signColors(sv), borderRadius: 2, barPercentage: 1, categoryPercentage: 0.8 }] },
+      options: o2,
+    });
+
+    const table = document.getElementById("spread-table");
+    table.replaceChildren();
+    const head = el("tr"); ["受渡日", state.a, state.b, "値差"].forEach(h => head.append(el("th", h)));
+    const thead = el("thead"); thead.append(head); table.append(thead);
+    const tb = el("tbody");
+    span.slice().reverse().forEach((d, k) => {
+      const v = vals[vals.length - 1 - k];
+      const tr = el("tr");
+      [d.date, fmt(d.areas[ia]), fmt(d.areas[ib]), (v > 0 ? "+" : "") + fmt(v)].forEach(x => tr.append(el("td", x)));
+      tb.append(tr);
+    });
+    table.append(tb);
+  }
+
+  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); }
+
+  function setupControls() {
+    const dayInput = document.getElementById("day");
+    const dates = [...recentByDate.keys()].sort();
+    dayInput.min = dates[0]; dayInput.max = dates[dates.length - 1]; dayInput.value = state.day;
+    dayInput.addEventListener("change", () => { if (recentByDate.has(dayInput.value)) { state.day = dayInput.value; renderAll(); } else { dayInput.value = state.day; } });
+    for (const id of ["area-a", "area-b"]) {
+      const s = document.getElementById(id);
+      areas.forEach(n => { const o = el("option", n); o.value = n; s.append(o); });
+      s.value = id === "area-a" ? state.a : state.b;
+      s.addEventListener("change", () => { state[id === "area-a" ? "a" : "b"] = s.value; renderTiles(); renderSpread(); });
+    }
+    document.querySelectorAll("#range button").forEach(b => b.addEventListener("click", () => {
+      state.days = +b.dataset.days;
+      document.querySelectorAll("#range button").forEach(x => x.setAttribute("aria-pressed", x === b));
+      renderSpread();
+    }));
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderAll);
+  }
+
+  Promise.all([fetch("data/daily.json").then(r => r.json()), fetch("data/recent.json").then(r => r.json())])
+    .then(([d, r]) => {
+      meta = d.meta; areas = meta.areas; daily = d.daily;
+      for (const row of r.rows) { if (!recentByDate.has(row[0])) recentByDate.set(row[0], []); recentByDate.get(row[0]).push(row); }
+      state.day = meta.latest_date;
+      document.getElementById("status").textContent = `最新の受渡日：${meta.latest_date}（30分値は直近${recentByDate.size}日分、日平均は${daily[0].date}から）`;
+      document.getElementById("updated").textContent = `最終更新：${meta.updated_at.replace("T", " ")}`;
+      setupControls(); renderAll();
+    })
+    .catch(e => { document.getElementById("status").textContent = "データを読み込めませんでした：" + e.message; });
+})();
+</script>
+</body>
+</html>
