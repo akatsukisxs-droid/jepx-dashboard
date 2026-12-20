@@ -142,3 +142,39 @@ sp=[r['tk']-r['th'] for r in base if r['split']]
 print('spread pct', [round(float(np.percentile(sp,p)),1) for p in (10,25,50,75,90)], 'n',len(sp))
 mid=[r for r in base if r['split'] and r['bd']=='day']
 print('day split with Tohoku<=0.1:',round(100*np.mean([r['th']<=0.1 for r in mid])))
+# ---- 2028年度以降の見通しと東京・東北の価格への影響 ----
+# 値差の縮みを東京と東北に分ける割合（同じ月・時刻の中での容量の変化に対する価格の変化から推定：昼 0.47/(0.47+1.63)、夜はほぼ東京側）
+
+SH={'day':0.22,'night':0.9}
+def run2(scen,grow=0.0):
+    n=0; sp_n=0; tk0=tk1=th0=th1=0.0; dn=dd=0; tkd0=tkd1=0.0; spread1=0.0
+    for r in base:
+        C0=r['cap']-r['mg']; C1=C0+capnew(r,scen)-ref(r); dC=(C1-C0)/1000; k=K[r['bd']]; s=SH[r['bd']]
+        tk,th=r['tk'],r['th']
+        if r['split']:
+            sp=tk-th; lat=sp+k*grow/1000-k*dC; new=max(0,lat); d=new-sp
+        else:
+            ex=(r['plan']+grow-C1)/1000; new=max(0,k*ex); d=new
+        # spread change d: Tokyo moves by s*d, Tohoku by -(1-s)*d
+        ntk=tk+s*d; nth=th-(1-s)*d
+        n+=1; sp_n+=new>0; tk0+=tk; tk1+=ntk; th0+=th; th1+=nth; spread1+=new
+        if r['bd']=='day': dd+=1; tkd0+=tk; tkd1+=ntk
+    return dict(split=sp_n/n, tk0=tk0/n, tk1=tk1/n, th0=th0/n, th1=th1/n, tkd0=tkd0/dd, tkd1=tkd1/dd, spread=spread1/n)
+capby={2027:'fy2027',2028:7600,2029:7600,2030:7600,2031:8200,2032:8200,2033:8200,2034:8500,2035:8500}
+out={}
+for g in (0,500):
+    for y,c in capby.items():
+        r=run2(c,grow=g*(y-2026)); out[(g,y)]=r
+        print(g,y,f"split {r['split']*100:.0f}% Tokyo {r['tk0']:.2f}->{r['tk1']:.2f} ({r['tk1']-r['tk0']:+.2f}) Tohoku {r['th0']:.2f}->{r['th1']:.2f} ({r['th1']-r['th0']:+.2f}) TokyoDay {r['tkd1']-r['tkd0']:+.2f} spread {r['spread']:.2f}")
+
+print('---')
+def bands(scen,grow=0):
+    acc=collections.defaultdict(lambda:[0,0.0,0.0,0.0,0.0])
+    for r in base:
+        C0=r['cap']-r['mg']; C1=C0+capnew(r,scen)-ref(r); dC=(C1-C0)/1000; k=K[r['bd']]; s=SH[r['bd']]
+        if r['split']:
+            sp=r['tk']-r['th']; new=max(0,sp+k*grow/1000-k*dC); d=new-sp
+        else: d=max(0,k*(r['plan']+grow-C1)/1000)
+        a=acc[r['bd']]; a[0]+=1; a[1]+=r['tk']; a[2]+=s*d; a[3]+=r['th']; a[4]+=-(1-s)*d
+    for b,a in acc.items(): print(scen,grow,b,f"Tokyo {a[1]/a[0]:.2f} {a[2]/a[0]:+.2f} ({100*a[2]/a[1]:+.1f}%) Tohoku {a[3]/a[0]:.2f} {a[4]/a[0]:+.2f}")
+bands(7600); bands(8500)
