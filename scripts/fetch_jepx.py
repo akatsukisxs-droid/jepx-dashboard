@@ -50,6 +50,58 @@ def download_year(year: int) -> Path:
     return path
 
 
+NF_REFERER = f"{BASE}/nonfossil/market-data/"
+
+
+def nf_available_years() -> tuple[int, int]:
+    req = urllib.request.Request(f"{BASE}/js/get_graph_year.php?dir=nf_summary", headers={"Referer": NF_REFERER, "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        latest, oldest = (int(x) for x in r.read().decode().strip().split(","))
+    return oldest, latest
+
+
+def download_nf_year(year: int) -> Path:
+    """非化石価値取引市場の年度別の約定結果を取得する。"""
+    form = urllib.parse.urlencode({"dir": "nf_summary", "file": f"nf_summary_{year}.csv"}).encode()
+    req = urllib.request.Request(f"{BASE}/_download.php", data=form, headers={"Referer": NF_REFERER, "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        text = r.read().decode("cp932")
+    if not text.startswith("年度,開催回,商品"):
+        raise RuntimeError(f"非化石 {year}年度のCSVの形式が想定と違います")
+    path = RAW_DIR / f"nf_summary_{year}.csv"
+    path.write_text(text, encoding="utf-8", newline="")
+    return path
+
+
+def build_nf_json() -> None:
+    def num(x):
+        try:
+            return float(x)
+        except ValueError:
+            return None
+    rows = []
+    for path in sorted(RAW_DIR.glob("nf_summary_*.csv")):
+        for r in csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))):
+            if not r.get("年度"):
+                continue
+            parts = r["約定日"].split("/")
+            if len(parts) != 3 or not all(x.isdigit() for x in parts):
+                continue  # 開催されなかった回など
+            y, mth, d = (int(x) for x in parts)
+            rows.append({
+                "fy": int(r["年度"]), "round": r["開催回"], "product": r["商品"],
+                "date": f"{y:04d}-{mth:02d}-{d:02d}",
+                "volume": num(r["約定総量(kWh)"]), "price": num(r["約定価格(円/kWh)"]),
+                "price_max": num(r["約定最高価格(円/kWh)"]), "price_min": num(r["約定最低価格(円/kWh)"]),
+                "bidders": num(r["入札会員数"]), "winners": num(r["約定会員数"]),
+                "sell": num(r["売り入札量(kWh)"]), "buy": num(r["買い入札量(kWh)"]),
+            })
+    rows.sort(key=lambda r: (r["date"], r["product"]))
+    out = {"meta": {"source": "一般社団法人日本卸電力取引所（JEPX）非化石価値取引市場",
+                    "updated_at": dt.datetime.now(JST).isoformat(timespec="minutes")}, "rows": rows}
+    (OUT_DIR / "nonfossil.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
 def fiscal_year(d: dt.date) -> int:
     return d.year if d.month >= 4 else d.year - 1
 
@@ -223,6 +275,14 @@ def main() -> None:
         if i:
             time.sleep(3)
         print("download", download_year(y).name)
+    # 非化石価値取引市場（年4回程度の開催なので、全年度でもファイルは小さい）
+    nf_old, nf_latest = nf_available_years()
+    nf_years = range(nf_old, nf_latest + 1) if args.all or not list(RAW_DIR.glob("nf_summary_*.csv")) else [nf_latest]
+    for y in nf_years:
+        time.sleep(3)
+        print("download", download_nf_year(y).name)
+    build_nf_json()
+
     rows = load_rows()
     build_json(rows)
     build_tie_json(rows)

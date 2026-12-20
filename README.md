@@ -4,7 +4,7 @@
 
 ## 仕組み
 
-- `scripts/fetch_jepx.py`：JEPXサイトで公開されている年度別CSVを取得し、`data/raw/` にUTF-8で保存します。あわせてダッシュボード用の `docs/data/daily.json`（日別平均の全期間）と `docs/data/recent.json`（直近60日の30分値）を作ります。
+- `scripts/fetch_jepx.py`：JEPXサイトで公開されているスポット市場と非化石価値取引市場の年度別CSVを取得し、`data/raw/` にUTF-8で保存します。あわせてダッシュボード用の `docs/data/daily.json`（日別平均の全期間）と `docs/data/recent.json`（直近60日の30分値）を作ります。
 - `.github/workflows/update.yml`：毎日11:00 JSTに上のスクリプトを実行し、変更があればコミットします。手動実行もできます。
 - `scripts/fetch_occto_flow.js`：電力広域的運営推進機関（OCCTO）系統情報サービスの「情報ダウンロード」画面から、東北-東京間連系線（相馬双葉幹線）の連系線潮流実績（5分値）をヘッドレスChromeで取得し、`data/raw/occto_flow_tohoku_tokyo.csv` に追記します。画面の作りが変わると取得が止まることがあります（その場合もJEPXの更新は続きます）。
 - `scripts/build_occto.py`：上のCSVから使用率（潮流実績÷運用容量）などを集計し、`docs/data/tie_flow.json` を作ります。

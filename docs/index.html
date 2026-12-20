@@ -15,6 +15,7 @@
     --a-tokyo: #257de0; --a-kansai: #f47230; --a-chubu: #00b894; --a-kyushu: #f2a600;
     --a-tohoku: #ee7fac; --a-hokkaido: #008a17; --a-chugoku: #6a4ce2; --a-shikoku: #ec4647;
     --a-hokuriku: #4d4d4d;
+    --nf-1: #257de0; --nf-2: #f47230; --nf-3: #00b894;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -26,6 +27,7 @@
       --a-tokyo: #338ced; --a-kansai: #e76624; --a-chubu: #00a888; --a-kyushu: #d28e05;
       --a-tohoku: #e24d8b; --a-hokkaido: #0aac23; --a-chugoku: #9887ef; --a-shikoku: #eb6263;
       --a-hokuriku: #b5b5b5;
+      --nf-1: #338ced; --nf-2: #e76624; --nf-3: #00a888;
     }
   }
   * { box-sizing: border-box; }
@@ -178,8 +180,19 @@
     </details>
   </section>
 
+  <section class="card">
+    <h2>非化石価値取引市場</h2>
+    <p class="sub">オークションの回ごとの約定価格です。FITは約定量加重平均価格です。</p>
+    <div class="tiles" id="nf-tiles"></div>
+    <div class="chart-box"><canvas id="nf-price" aria-label="非化石価値の約定価格の折れ線グラフ"></canvas></div>
+    <details>
+      <summary>表で見る（全オークション）</summary>
+      <div class="table-wrap"><table id="nf-table"></table></div>
+    </details>
+  </section>
+
   <footer>
-    データ出典：<a href="https://www.jepx.jp/" rel="noopener">一般社団法人日本卸電力取引所（JEPX）</a>のスポット市場取引結果、<a href="https://www.occto.or.jp/" rel="noopener">電力広域的運営推進機関（OCCTO）</a>系統情報サービスの連系線潮流実績。
+    データ出典：<a href="https://www.jepx.jp/" rel="noopener">一般社団法人日本卸電力取引所（JEPX）</a>のスポット市場・非化石価値取引市場の取引結果、<a href="https://www.occto.or.jp/" rel="noopener">電力広域的運営推進機関（OCCTO）</a>系統情報サービスの連系線潮流実績。
     出所を明示して個人の分析目的で利用しています。値の正確さはJEPXサイトの公表値でご確認ください。<br>
     毎日11時ごろ（日本時間）に自動更新します。<span id="updated"></span>
   </footer>
@@ -191,7 +204,7 @@
   const AREA_KEYS = ["hokkaido","tohoku","tokyo","chubu","hokuriku","kansai","chugoku","shikoku","kyushu"];
   const MAX_AREAS = 4;
   const state = { selected: ["東京", "関西"], day: null, a: "東京", b: "関西", days: 90 };
-  let areas = [], daily = [], recentByDate = new Map(), meta = {}, tie = null, flow = null, monthly = null;
+  let areas = [], daily = [], recentByDate = new Map(), meta = {}, tie = null, flow = null, monthly = null, nonfossil = null;
   const charts = {};
 
   const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -465,7 +478,44 @@
     table.append(tb);
   }
 
-  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); renderMonthly(); renderFlow(); renderTie(); }
+  const NF_PRODUCTS = [["FIT", "--nf-1"], ["非FIT(再エネ指定)", "--nf-2"], ["非FIT(再エネ指定なし)", "--nf-3"]];
+  function renderNonfossil() {
+    if (!nonfossil) return;
+    const rows = nonfossil.rows;
+    const rounds = [];
+    for (const r of rows) { const k = `${r.fy}年度 ${r.round === "通年" ? "通年" : "第" + r.round + "回"}`; if (!rounds.includes(k)) rounds.push(k); r._k = k; }
+    const lastK = rounds[rounds.length - 1];
+    const box = document.getElementById("nf-tiles");
+    box.replaceChildren();
+    for (const [p] of NF_PRODUCTS) {
+      const r = rows.filter(x => x.product === p && x._k === lastK)[0];
+      if (!r) continue;
+      const t = el("div", null, "tile");
+      t.append(el("div", `${p}（${lastK}）`, "label"));
+      const v = el("div", fmt(r.price), "value"); v.append(el("span", "円/kWh", "unit"));
+      t.append(v, el("div", `約定量 ${(r.volume / 1e8).toFixed(1)}億kWh・${r.date}`, "note"));
+      box.append(t);
+    }
+    const ds = NF_PRODUCTS.map(([p, c]) => ({ label: p, data: rounds.map(k => rows.find(x => x._k === k && x.product === p)?.price ?? null),
+      borderColor: css(c), backgroundColor: css(c), borderWidth: 2, pointRadius: 3, pointHoverRadius: 5, spanGaps: true }));
+    const o = baseOptions("円/kWh");
+    o.plugins.legend = legendOpts();
+    o.plugins.tooltip.callbacks = { label: c => { const r = rows.find(x => x._k === rounds[c.dataIndex] && x.product === c.dataset.label); return ` ${fmt(c.parsed.y)}  ${c.dataset.label}` + (r && r.volume ? `（${(r.volume / 1e8).toFixed(1)}億kWh）` : ""); } };
+    o.scales.x.ticks.maxTicksLimit = 10;
+    o.scales.y.beginAtZero = true;
+    if (charts.nf) charts.nf.destroy();
+    charts.nf = new Chart(document.getElementById("nf-price"), { type: "line", data: { labels: rounds, datasets: ds }, options: o });
+    const table = document.getElementById("nf-table");
+    table.replaceChildren();
+    const head = el("tr"); ["回", "商品", "約定日", "約定価格", "最高", "最安", "約定量（億kWh）", "売り入札（億kWh）", "買い入札（億kWh）", "約定会員数"].forEach(h => head.append(el("th", h)));
+    const thead = el("thead"); thead.append(head); table.append(thead);
+    const tb = el("tbody");
+    const oku = v => v == null ? "—" : (v / 1e8).toFixed(2);
+    rows.slice().reverse().forEach(r => { const tr = el("tr"); [r._k, r.product, r.date, fmt(r.price), fmt(r.price_max), fmt(r.price_min), oku(r.volume), oku(r.sell), oku(r.buy), r.winners ?? "—"].forEach(x => tr.append(el("td", String(x)))); tb.append(tr); });
+    table.append(tb);
+  }
+
+  function renderAll() { renderTiles(); renderChips(); renderPrice(); renderSpread(); renderMonthly(); renderFlow(); renderTie(); renderNonfossil(); }
 
   function setupControls() {
     const dayInput = document.getElementById("day");
@@ -495,9 +545,10 @@
   Promise.all([fetch("data/daily.json").then(r => r.json()), fetch("data/recent.json").then(r => r.json()),
                fetch("data/tohoku_tokyo.json").then(r => r.ok ? r.json() : null).catch(() => null),
                fetch("data/tie_flow.json").then(r => r.ok ? r.json() : null).catch(() => null),
-               fetch("data/monthly.json").then(r => r.ok ? r.json() : null).catch(() => null)])
-    .then(([d, r, t, f, m]) => {
-      tie = t; flow = f; monthly = m;
+               fetch("data/monthly.json").then(r => r.ok ? r.json() : null).catch(() => null),
+               fetch("data/nonfossil.json").then(r => r.ok ? r.json() : null).catch(() => null)])
+    .then(([d, r, t, f, m, nf]) => {
+      tie = t; flow = f; monthly = m; nonfossil = nf;
       if (monthly) {
         const sel = document.getElementById("m-month");
         const keys = Object.keys(monthly.profile).reverse();
