@@ -73,6 +73,7 @@
   <h1>JEPX スポット市場ダッシュボード</h1>
   <p class="sub" id="status">データを読み込んでいます…</p>
 
+  <div class="tiles" id="fixed-tiles"></div>
   <div class="tiles" id="tiles"></div>
 
   <section class="card">
@@ -231,7 +232,30 @@
     };
   }
 
+  // 東京・関西・東北の日平均は、選択に関係なく常に表示する
+  const FIXED_AREAS = ["東京", "関西", "東北"];
+  function renderFixedTiles() {
+    const box = document.getElementById("fixed-tiles");
+    box.replaceChildren();
+    const i = daily.findIndex(x => x.date === state.day);
+    if (i < 0) return;
+    const d = daily[i], prev = daily[i - 1];
+    for (const n of FIXED_AREAS) {
+      const k = areas.indexOf(n);
+      const v = d.areas[k], pv = prev ? prev.areas[k] : null;
+      const t = el("div", null, "tile");
+      const key = el("span", null); key.style.cssText = `display:inline-block;width:14px;height:2px;border-radius:1px;vertical-align:middle;margin-right:6px;background:${areaColor(n)}`;
+      const label = el("div", null, "label"); label.append(key, document.createTextNode(`${n}エリア 日平均`));
+      t.append(label);
+      const val = el("div", fmt(v), "value"); val.append(el("span", "円/kWh", "unit"));
+      const diff = v != null && pv != null ? v - pv : null;
+      t.append(val, el("div", `${state.day}` + (diff == null ? "" : `（前日比 ${diff > 0 ? "+" : ""}${fmt(diff)}）`), "note"));
+      box.append(t);
+    }
+  }
+
   function renderTiles() {
+    renderFixedTiles();
     const box = document.getElementById("tiles");
     box.replaceChildren();
     const rows = recentByDate.get(state.day) || [];
